@@ -1,0 +1,8 @@
+[package]
+name = "ble_broadcast"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bluer = { version = "0.17", features = ["bluetoothd"] }
+tokio = { version = "1", features = ["full"] }

@@ -1,85 +1,107 @@
-use bluer::adv::{Advertisement, AdvertisementHandle};
-use bluer::{Adapter, AdapterEvent, Session};
-use std::collections::BTreeMap;
-use std::error::Error;
+mod models;
+mod services;
+
+use btleplug::api::CentralEvent;
+use futures::{StreamExt};
+use std::{
+    error::Error,
+    io::{self, BufRead},
+    sync::{Arc, RwLock},
+};
+use tokio::{sync::broadcast,};
+
+use crate::{
+    models::{data_transition::DataTransition, host::Host},
+    services::{
+        adapter_configurator::{get_adapter, get_adapter_events},
+        data_receiver::receive_data,
+        hosts_checker::check_hosts,
+        send_data_service::DataSender,
+    },
+};
+
+static PROCESSING_MESSAGES: RwLock<Vec<DataTransition>> = RwLock::new(Vec::new());
+static AWAILABLE_HOSTS: RwLock<Vec<Host>> = RwLock::new(Vec::new());
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    // Подключение к сессии D-Bus и получение первого адаптера (обычно hci0)
-    let session = Session::new().await?;
-    let adapter = session.default_adapter().await?;
+    let mut events = get_adapter_events().await;
+    let adapter = get_adapter().await;
 
-    // Включение питания адаптера (если ещё не включён)
-    if !adapter.is_powered().await? {
-        adapter.set_powered(true).await?;
-    }
-    let addr = adapter.address().await?;
-    // Данные для отправки (не более ~26 байт)
-    println!("{}", addr.to_string());
-    let message = b"Hello_World";
-    let addr_bytes = addr.0;
-    let manufacturer_id: u16 = 0xFFFF; // Тестовый ID
+    let (tx, _) = broadcast::channel::<CentralEvent>(64);
 
-    // Первые 2 байта MAC станут "Company ID", остальные 4 — данными
-    let company_id = u16::from_le_bytes([addr_bytes[0], addr_bytes[1]]);
+    let tx_clone = tx.clone();
 
-    let mut payload = Vec::new();
-    payload.extend_from_slice(&addr_bytes[2..]);
-    payload.extend_from_slice(message);
-
-    // Проверка лимита: 2 (Company ID) + 6 (MAC) + len(message) <= 26
-    if payload.len() + 2 > 26 {
-        eprintln!(
-            "Слишком длинная полезная нагрузка: {} байт (макс. 24)",
-            payload.len()
-        );
-        return Ok(());
-    }
-
-    // Создание объекта рекламы
-    let mut manufacturer_data = BTreeMap::new();
-    //  manufacturer_data.insert(0xFFFF, b"Hello_World".to_vec());
-    manufacturer_data.insert(company_id, payload);
-    let mut adv = Advertisement {
-        manufacturer_data: manufacturer_data,
-        discoverable: None, // соответствует вашей первоначальной логике — не делать устройство обнаружимым
-        ..Default::default()
-    };
-
-    // Отключаем встроенное имя устройства, чтобы сэкономить место
-    adv.discoverable = None;
-    // Вывод итогового объекта рекламы в консоль
-    println!("Итоговый объект Advertisement: {:#?}", adv);
-    for (company_id, bytes) in &adv.manufacturer_data {
-
-        let mut comp_bytes: Vec<u8> = Vec::new();
-
-        let byte1 = company_id.to_le_bytes();
-        comp_bytes.push(byte1[0]);
-        comp_bytes.push(byte1[1]);
-
-        for b in &bytes[0..4] {
-            comp_bytes.push(b.clone());
+    // Задача 1: читает поток и рассылает события
+    let handle_reader = tokio::spawn(async move {
+        loop {
+            match events.next().await {
+                Some(event) => {
+                    // Игнорируем ошибку, если нет подписчиков
+                    let _ = tx_clone.send(event);
+                }
+                None => break,
+            }
         }
+    });
 
-        println!("BYTES:");
-        for (byte) in comp_bytes {
-            print!("{:02X}:", byte);
+    // Задача 2: получает события из канала
+    let mut rx = tx.subscribe();
+    let adapter_clone1 = Arc::clone(&adapter);
+    let handle_receive = tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(event) => receive_data(event, adapter_clone1.clone()).await,
+                Err(broadcast::error::RecvError::Lagged(n)) => {
+                    eprintln!("Пропущено {n} событий");
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
         }
-        println!("\n");
-        let as_string = String::from_utf8_lossy(&bytes[4..]);
-        println!(
-            "Company ID: 0x{:12X}, данные как строка: {:?}",
-            company_id, as_string
-        );
-    }
-    // Регистрация рекламы; возвращаемый handle должен оставаться в области видимости,
-    // иначе реклама немедленно прекратится (RAII)[citation:4]
-    let _handle: AdvertisementHandle = adapter.advertise(adv).await?;
+    });
 
-    println!("Реклама запущена. Нажмите Ctrl+C для остановки.");
+    // Задача 3: тоже получает события из канала
+    let mut rx2 = tx.subscribe();
+    let adapter_clone2 = Arc::clone(&adapter);
+    let handle_check_hosts = tokio::spawn(async move {
+        loop {
+            match rx2.recv().await {
+                Ok(event) => check_hosts(event, adapter_clone2.clone()).await,
+                Err(broadcast::error::RecvError::Lagged(n)) => {
+                    eprintln!("Пропущено {n} событий");
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
 
-    // Ожидание сигнала завершения
-    tokio::signal::ctrl_c().await?;
+    let cli_handler = tokio::spawn(async move {
+        let stdin = io::stdin();
+
+        loop {
+            let mut tmp_str: String = String::new();
+            match stdin.lock().read_line(&mut tmp_str) {
+                Ok(x) => println!("Ok {}", x),
+                Err(_) => println!("Err"),
+            }
+            println!("{}", tmp_str.clone());
+            match DataSender::send_data(tmp_str.clone()).await {
+                Ok(_) => println!("Success"),
+                Err(_) => println!("Что-то не так"),
+            };
+            // match input {
+            //     Ok(x) => DataSender::send_data(tmp_str.clone()).await?,
+            //     Err(x) => (),
+            // }
+        }
+    });
+
+    let _ = tokio::join!(handle_reader, handle_receive, handle_check_hosts, cli_handler);
+    //   DataSender::send_data("qqweqwewq".to_string()).await?;
+    // receive_data().await?;
+    //  DataSender::send_data("zzzzzzzz".to_string()).await?;
+
+    println!("FINISH");
+    //  tokio::signal::ctrl_c().await?;
     Ok(())
 }

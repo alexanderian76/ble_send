@@ -18,9 +18,8 @@ pub async fn get_adapter() -> Arc<Adapter> {
 }
 
 
-pub async fn get_adapter_events() -> Pin<Box<dyn Stream<Item = CentralEvent> + Send>>{
-    let adapter = get_adapter().await;
-
+pub async fn get_adapter_events(adapter: Arc<Adapter>) -> Pin<Box<dyn Stream<Item = CentralEvent> + Send>>{
+   
     // 2. Запускаем сканирование (без фильтра — ловим всё)
     if adapter.start_scan(ScanFilter::default()).await.is_ok() {
         println!("Сканирование запущено. Слушаем эфир...");

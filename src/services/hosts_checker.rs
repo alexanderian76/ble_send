@@ -11,6 +11,7 @@ use crate::models::host::Host;
 use crate::AWAILABLE_HOSTS;
 
 pub async fn check_hosts(event: CentralEvent, adapter: Arc<Adapter>) {
+    
     if let Ok(peripherals) = adapter.peripherals().await {
         for p in peripherals {
             if let Ok(Some(props)) = p.properties().await {

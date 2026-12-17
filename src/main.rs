@@ -1,12 +1,12 @@
 mod models;
 mod services;
 
-use btleplug::api::CentralEvent;
+use btleplug::api::{ CentralEvent };
 use futures::{StreamExt};
 use std::{
     error::Error,
     io::{self, BufRead},
-    sync::{Arc, RwLock},
+    sync::{ RwLock},
 };
 use tokio::{sync::broadcast,};
 
@@ -25,8 +25,9 @@ static AWAILABLE_HOSTS: RwLock<Vec<Host>> = RwLock::new(Vec::new());
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let mut events = get_adapter_events().await;
     let adapter = get_adapter().await;
+    let mut events = get_adapter_events(adapter.clone()).await;
+    
 
     let (tx, _) = broadcast::channel::<CentralEvent>(64);
 
@@ -42,14 +43,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 }
                 None => break,
             }
-        }
+            
+            }
     });
 
     // Задача 2: получает события из канала
     let mut rx = tx.subscribe();
-    let adapter_clone1 = Arc::clone(&adapter);
+    let adapter_clone1 = adapter.clone();
     let handle_receive = tokio::spawn(async move {
         loop {
+          //  println!("222222");
             match rx.recv().await {
                 Ok(event) => receive_data(event, adapter_clone1.clone()).await,
                 Err(broadcast::error::RecvError::Lagged(n)) => {
@@ -62,7 +65,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     // Задача 3: тоже получает события из канала
     let mut rx2 = tx.subscribe();
-    let adapter_clone2 = Arc::clone(&adapter);
+    let adapter_clone2 = adapter.clone();
     let handle_check_hosts = tokio::spawn(async move {
         loop {
             match rx2.recv().await {

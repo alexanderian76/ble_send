@@ -1,6 +1,7 @@
 mod models;
 mod services;
 
+use bluer::AdapterEvent;
 use btleplug::api::CentralEvent;
 use futures::StreamExt;
 use std::{
@@ -11,12 +12,8 @@ use std::{
 use tokio::sync::broadcast;
 
 use crate::{
-    models::{data_transition::DataTransition, host::Host},
-    services::{
-        adapter_configurator::{get_adapter, get_adapter_events},
-        data_receiver::receive_data,
-        hosts_checker::check_hosts,
-        send_data_service::DataSender,
+    models::{data_transition::DataTransition, host::Host}, services::{
+        adapter_configurator::{get_adapter, get_adapter_events, get_mgr}, data_receiver::receive_data, send_data_service::DataSender,
     },
 };
 
@@ -27,8 +24,8 @@ static AWAILABLE_HOSTS: RwLock<Vec<Host>> = RwLock::new(Vec::new());
 async fn main() -> Result<(), Box<dyn Error>> {
     let adapter = get_adapter().await;
     let mut events = get_adapter_events(adapter.clone()).await;
-
-    let (tx, _) = broadcast::channel::<CentralEvent>(64);
+    
+    let (tx, _) = broadcast::channel::<AdapterEvent>(64);
 
     let tx_clone = tx.clone();
 
@@ -61,7 +58,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     });
 
     // Задача 3: тоже получает события из канала
-    let mut rx2 = tx.subscribe();
+  /*  let mut rx2 = tx.subscribe();
     let adapter_clone2 = adapter.clone();
     let handle_check_hosts = tokio::spawn(async move {
         loop {
@@ -74,7 +71,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         }
     });
-
+*/
     let cli_handler = tokio::spawn(async move {
         let stdin = io::stdin();
 
@@ -99,7 +96,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let _ = tokio::join!(
         handle_reader,
         handle_receive,
-        handle_check_hosts,
+       // handle_check_hosts,
         cli_handler
     );
     //   DataSender::send_data("qqweqwewq".to_string()).await?;

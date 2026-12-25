@@ -95,7 +95,7 @@ let company_id = 1;
 
         let company_id_string = company_id.to_string();
         let company_id_str = company_id_string.as_str();
-
+tokio::time::sleep(Duration::from_millis(10000)).await;
       //  while !PROCESSING_MESSAGES.read().unwrap().iter().any(|x| x.get_id().as_ref() == addr_string) {
         //    tokio::time::sleep(Duration::from_millis(10)).await;
       //  }

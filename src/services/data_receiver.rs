@@ -1,5 +1,7 @@
+use bluer::DeviceProperty::ManufacturerData;
+use bluer::{Adapter, AdapterEvent, DeviceProperty, Session};
 use btleplug::api::{Central, CentralEvent,Peripheral as _};
-use btleplug::platform::{Adapter};
+use futures::{FutureExt, StreamExt};
 
 use std::sync::Arc;
 
@@ -10,20 +12,25 @@ fn bytes_to_string(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).to_string()
 }
 
-pub async fn receive_data(event: CentralEvent, adapter: Arc<Adapter>) {
+pub async fn receive_data(event: AdapterEvent, adapter: Arc<Adapter>) {
+    
     // Событие может быть "DeviceDiscovered" или "DeviceUpdated"
     // В обоих случаях пробуем прочитать свойства периферии
-    if let Ok(peripherals) = adapter.peripherals().await {
-        for p in peripherals {
-            if let Ok(Some(props)) = p.properties().await {
+    if let AdapterEvent::DeviceAdded(addr) = event {
+    if let device = adapter.device(addr).unwrap() {
+      //  for p in events.n {
+            if let props = device.all_properties().await.unwrap() {
                 // Выводим всё, что видно без подключения
+                for p in props {
                 //"70:D8:23:B7:C2:43"
-                if p.address().to_string() != "10:E1:8E:51:27:E7"
-                    || p.address().to_string() == "70:D8:23:B7:C2:43"
-                {
-                    for (company_id, data) in &props.manufacturer_data {
+                
+                if let DeviceProperty::ManufacturerData(m_data) = p {
+                    
+                
+                
+                    for (company_id, data) in &m_data {
                         if data.len() < 30 {
-                            continue;
+                          //S  continue;
                         }
                         println!(
                             "  Manufacturer 0x{:04X}: \"{}\"",
@@ -37,18 +44,29 @@ pub async fn receive_data(event: CentralEvent, adapter: Arc<Adapter>) {
                                 data.clone(),
                             ),
                         );
-                    }
-                    println!(
+                         println!(
                         "Адрес: {:?} | Имя: {:?} | RSSI: {:?} | Данные: {:?}",
-                        p.address(),
-                        props.local_name,
-                        props.rssi,
-                        props.manufacturer_data
+                        device.address(),
+                        device.name().await.unwrap(),
+                        device.rssi().await,
+                        data
                     );
+                    
+                    }
+                    adapter.remove_device(addr).await;
                 }
+                    // println!(
+                    //     "Адрес: {:?} | Имя: {:?} | RSSI: {:?} | Данные: {:?}",
+                    //     p.address(),
+                    //     props.local_name,
+                    //     props.rssi,
+                    //     props.manufacturer_data
+                    // );
+                
             }
         }
     }
 
     //  Ok(())
+}
 }
